@@ -12,6 +12,7 @@ import sys
 from collections.abc import Sequence
 from typing import Any
 
+from agents.argo_scraper import ArgoScraper
 from config.settings import BASE_DIR, Settings
 from core.database import Database
 from core.identity import owner_identity_from_settings
@@ -42,6 +43,7 @@ class NexusCore:
         self.identity: OwnerIdentity | None = None
         self.system_prompt = ""
         self.tools = self._build_tools()
+        self._argo: ArgoScraper | None = None
 
     # ------------------------------------------------------------------
     # Arranque
@@ -317,7 +319,7 @@ class NexusCore:
             )
             return f"Opt-in revocado para {prospect.business_name}."
         if command == "/tarea":
-            return self._queue_manual_task(args)
+            return await self._queue_manual_task(args)
         if command == "/auditoria":
             limit = 10
             if args:
@@ -335,7 +337,7 @@ class NexusCore:
             )
         return f"Comando no reconocido: {command}\n\n{self._help_text()}"
 
-    def _queue_manual_task(self, args: Sequence[str]) -> str:
+    async def _queue_manual_task(self, args: Sequence[str]) -> str:
         if len(args) < 2:
             return "Uso: /tarea <argo|lumin|themis|lumiere|hermes> <instrucción>"
         agent = args[0].lower()
@@ -347,6 +349,12 @@ class NexusCore:
             task_type="manual_request",
             payload={"instructions": instructions, "requested_by": "owner"},
         )
+        if agent == "argo":
+            # ARGO ya está implementado: la tarea corre en el momento y el
+            # resultado vuelve por el mismo canal.
+            if self._argo is None:
+                self._argo = ArgoScraper(self.memory)
+            return await asyncio.to_thread(self._argo.run_task, task_id)
         return (
             f"Tarea #{task_id} encolada para {agent.upper()}. "
             "Quedará pendiente hasta que ese agente se implemente."

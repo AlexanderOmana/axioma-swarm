@@ -4,10 +4,10 @@ Enjambre de agentes autónomos para prospección B2B, auditoría técnica,
 propuestas y contenido. Patrón **ReAct** (Reason → Act → Observe), memoria
 SQLite y diseño **Cloud-Ready** para un VPS 24/7.
 
-> **Estado:** Fase 1. NEXUS, identidad, memoria, comandos, guardián de
-> WhatsApp y Docker están implementados y probados. ARGO, LUMIN, THEMIS,
-> LUMIERE y HERMES todavía **no** tienen lógica; solo existe su lugar en la
-> arquitectura y la cola de tareas.
+> **Estado:** Fase 1 + ARGO (Fase 2). NEXUS, ARGO, identidad, memoria,
+> comandos, guardián de WhatsApp y Docker están implementados y probados.
+> LUMIN, THEMIS, LUMIERE y HERMES todavía **no** tienen lógica; solo existe
+> su lugar en la arquitectura y la cola de tareas.
 
 ## 1. Arquitectura
 
@@ -15,7 +15,7 @@ SQLite y diseño **Cloud-Ready** para un VPS 24/7.
 Axioma_Swarm/
 ├── agents/
 │   ├── nexus_core.py           ✅ Cerebro ReAct + comandos + orquestación
-│   ├── argo_scraper.py         ⏳ Fase 2
+│   ├── argo_scraper.py         ✅ Fase 2: OpenStreetMap/Nominatim
 │   ├── lumin_pentest.py        ⏳ Fase 3
 │   ├── themis_legal.py         ⏳ Fase 4
 │   ├── lumiere_media.py        ⏳ Fase 5
@@ -57,7 +57,7 @@ Axioma_Swarm/
 | # | Agente | Componente | Estado Fase 1 |
 |---|--------|------------|---------------|
 | 01 | NEXUS | `agents/nexus_core.py` | Operativo: memoria, ReAct, comandos, guardián |
-| 02 | ARGO | `agents/argo_scraper.py` | Fase 2 |
+| 02 | ARGO | `agents/argo_scraper.py` | Operativo: búsqueda en OpenStreetMap, brecha digital, `/tarea argo` ejecuta al momento |
 | 03 | LUMIN | `agents/lumin_pentest.py` | Fase 3 |
 | 04 | THEMIS | `agents/themis_legal.py` | Fase 4 |
 | 05 | LUMIERE | `agents/lumiere_media.py` | Fase 5 |
@@ -68,6 +68,20 @@ NEXUS ya puede encolar tareas para cualquiera de los cinco agentes:
 ```text
 /tarea argo Buscar dentistas sin web en Caracas
 ```
+
+ARGO está implementado: `/tarea argo <sector> en <ciudad>` ejecuta la
+búsqueda en el momento (OpenStreetMap/Nominatim, gratis y sin API key),
+registra los prospectos con su brecha digital y devuelve el resumen.
+También se puede drenar la cola desde CLI:
+
+```bash
+python -m agents.argo_scraper "farmacias en caracas" --limit 20
+python -m agents.argo_scraper --tasks
+```
+
+Los datos externos se tratan como no confiables: ARGO normaliza teléfonos
+(VE → E.164), filtra por país cuando la ciudad no lo especifica, omite
+POIs sin teléfono y nunca concede opt-in de WhatsApp.
 
 ### Skills de lectura web de NEXUS
 
@@ -259,12 +273,13 @@ pytest -q
 ruff check .
 ```
 
-Resultado de Fase 1: **21 passed**.
+Resultado actual: **57 passed**.
 
 ## 7. Siguientes fases
 
-- **Fase 2 — ARGO:** scraping ético de Google Maps/Instagram, deduplicación y
-  puntuación de brecha digital. Los datos externos se tratan como no confiables.
+- **Fase 2 — ARGO:** ✅ implementado con OpenStreetMap/Nominatim. La
+  cobertura de OSM en Venezuela es irregular; si hace falta más volumen,
+  evaluar Google Places API (de pago) en una iteración futura.
 - **Fase 3 — LUMIN:** auditoría pasiva de SSL, cabeceras y puertos con permiso.
 - **Fase 4 — THEMIS:** contratos/NDA con revisión humana obligatoria.
 - **Fase 5 — LUMIERE:** guiones y video; publicación con aprobación.

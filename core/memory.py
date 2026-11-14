@@ -326,6 +326,53 @@ class MemoryStore:
             )
             return int(cursor.lastrowid)
 
+    def get_task(self, task_id: int) -> dict[str, Any] | None:
+        with self.database.connection() as connection:
+            row = connection.execute(
+                "SELECT * FROM agent_tasks WHERE id = ?", (task_id,)
+            ).fetchone()
+        return dict(row) if row else None
+
+    def update_task(
+        self,
+        task_id: int,
+        *,
+        status: str,
+        result: Mapping[str, Any] | None = None,
+        error: str | None = None,
+    ) -> None:
+        """Actualiza el estado de una tarea. 'running' marca started_at;
+        'done'/'failed'/'blocked' marcan completed_at."""
+        valid = ("pending", "running", "done", "failed", "blocked")
+        if status not in valid:
+            raise ValueError(f"Estado de tarea inválido: {status}")
+        now = utc_now()
+        with self.database.connection() as connection:
+            connection.execute(
+                """
+                UPDATE agent_tasks
+                SET status = ?,
+                    result_json = COALESCE(?, result_json),
+                    error = COALESCE(?, error),
+                    started_at = CASE WHEN ? = 'running' THEN ? ELSE started_at END,
+                    completed_at = CASE
+                        WHEN ? IN ('done', 'failed', 'blocked') THEN ?
+                        ELSE completed_at
+                    END
+                WHERE id = ?
+                """,
+                (
+                    status,
+                    _json(dict(result)) if result is not None else None,
+                    error,
+                    status,
+                    now,
+                    status,
+                    now,
+                    task_id,
+                ),
+            )
+
     def list_tasks(
         self, *, status: str | None = None, limit: int = 20
     ) -> list[dict[str, Any]]:

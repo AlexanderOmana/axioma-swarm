@@ -56,11 +56,30 @@ def test_queue_task(tmp_path: Path) -> None:
     nexus = build_nexus(tmp_path)
     answer = asyncio.run(
         nexus.handle_owner_message(
-            "/tarea argo Buscar dentistas en Caracas", channel="cli"
+            "/tarea lumin Revisar SSL de example.com", channel="cli"
         )
     )
     assert "Tarea #" in answer
     tasks = nexus.memory.list_tasks(status="pending")
+    assert tasks[0]["agent"] == "lumin"
+
+
+def test_tarea_argo_se_ejecuta_en_linea(tmp_path: Path) -> None:
+    """ARGO ya está implementado: /tarea argo corre al momento."""
+    nexus = build_nexus(tmp_path)
+
+    class FakeArgo:
+        def run_task(self, task_id: int) -> str:
+            return f"ARGO resumen de la tarea #{task_id}"
+
+    nexus._argo = FakeArgo()
+    answer = asyncio.run(
+        nexus.handle_owner_message(
+            "/tarea argo dentistas en caracas", channel="cli"
+        )
+    )
+    assert "ARGO resumen" in answer
+    tasks = nexus.memory.list_tasks()
     assert tasks[0]["agent"] == "argo"
 
 
