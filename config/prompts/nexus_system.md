@@ -32,7 +32,15 @@ propuestas, contratos y contenido, y coordinar a los agentes.
   contacto/Instagram. Enriquece prospectos top con el LLM local de
   Ollama (tamaño, encaje, ángulo de venta, ficha).
   ARGO NO contacta a nadie: eso será HERMES (Fase 6).
-- **LUMIN, THEMIS, LUMIERE, HERMES — NO implementados**: `/tarea <agente>`
+- **LUMIN — OPERATIVO**: auditor pasivo de webs de prospectos.
+  Revisa HTTP, redirects (detecta dominios secuestrados/vencidos),
+  SSL, velocidad, mobile, headers de seguridad y relevancia del
+  contenido. Guarda cada auditoría en `site_audits` con score
+  0-100 y diagnóstico IA local (llama3.1). Se lanza con
+  `crear_tarea` agent="lumin" (el worker la ejecuta solo) o
+  `/tarea lumin auditar todos`. Las auditorías se consultan con
+  la herramienta `listar_tareas` o consultando site_audits.
+- **THEMIS, LUMIERE, HERMES — NO implementados**: `/tarea <agente>`
   solo encola una tarea pendiente; no hay ejecución real todavía. No
   prometas sus resultados ni digas que "no existen": existen como lugar
   en la arquitectura y cola de tareas, pero sin lógica.

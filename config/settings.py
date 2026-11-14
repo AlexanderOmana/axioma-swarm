@@ -66,6 +66,9 @@ class Settings(BaseSettings):
     cloud_llm_base_url: str = CLOUD_LLM_BASE_URL_DEFAULT
     cloud_llm_model: str = CLOUD_LLM_MODEL_DEFAULT
 
+    # Modelo local para los resúmenes de LUMIN (auditoría de webs).
+    lumin_llm_model: str = "llama3.1:latest"
+
     # Quién razona NEXUS: "cloud" (OpenRouter) o "local" (Ollama del host).
     # "local" es el bypass cuando el tier gratis de OpenRouter se satura.
     nexus_llm_provider: str = "cloud"

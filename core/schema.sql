@@ -146,6 +146,28 @@ CREATE TABLE IF NOT EXISTS raw_leads (
 
 CREATE INDEX IF NOT EXISTS idx_raw_leads_sector ON raw_leads (sector, city);
 
+-- Auditorías de LUMIN: revisión pasiva de la web de cada prospecto.
+CREATE TABLE IF NOT EXISTS site_audits (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    prospect_id INTEGER NOT NULL REFERENCES prospects(id),
+    url TEXT NOT NULL,
+    http_status INTEGER,
+    final_url TEXT,
+    ssl_ok INTEGER,
+    ssl_days_left INTEGER,
+    response_ms INTEGER,
+    mobile_ok INTEGER,
+    security_score INTEGER,
+    relevance_score INTEGER,
+    hijacked INTEGER,
+    findings_json TEXT NOT NULL DEFAULT '{}',
+    ai_summary TEXT,
+    score INTEGER,
+    audited_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_site_audits_prospect ON site_audits (prospect_id, audited_at DESC);
+
 -- Única puerta de salida de WhatsApp. No consultar prospects directamente
 -- para enviar: usar siempre esta vista y auditarla.
 CREATE VIEW IF NOT EXISTS v_whatsapp_authorized AS

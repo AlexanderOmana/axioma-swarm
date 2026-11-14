@@ -13,6 +13,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from agents.argo_scraper import ArgoScraper
+from agents.lumin_auditor import LuminAuditor
 from config.settings import BASE_DIR, Settings
 from core.database import Database
 from core.identity import owner_identity_from_settings
@@ -51,16 +52,27 @@ class NexusCore:
         self.system_prompt = ""
         self.tools = self._build_tools()
         self._argo: ArgoScraper | None = None
+        self._lumin: LuminAuditor | None = None
 
     def drain_pending_tasks(self, *, limit: int = 2) -> list[str]:
-        """Ejecuta tareas ARGO pendientes (worker automático).
+        """Ejecuta tareas pendientes de ARGO y LUMIN (worker automático).
 
         Devuelve los resúmenes de las tareas procesadas. Es seguro
-        llamarlo desde un hilo: ARGO es síncrono/bloqueante.
+        llamarlo desde un hilo: los agentes son síncronos/bloqueantes.
         """
+        resúmenes: list[str] = []
         if self._argo is None:
             self._argo = ArgoScraper(self.memory, llm=self.local_llm)
-        return self._argo.process_pending(limit=limit)
+        resúmenes.extend(self._argo.process_pending(limit=limit))
+        if self._lumin is None:
+            self._lumin = LuminAuditor(
+                self.memory,
+                llm=LLMClient.local(
+                    self.settings, model=self.settings.lumin_llm_model
+                ),
+            )
+        resúmenes.extend(self._lumin.process_pending(limit=limit))
+        return resúmenes
 
     # ------------------------------------------------------------------
     # Arranque

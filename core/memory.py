@@ -219,6 +219,89 @@ class MemoryStore:
         with self.database.connection() as connection:
             connection.execute("DELETE FROM raw_leads WHERE id = ?", (lead_id,))
 
+    # ------------------------------------------------------------------
+    # Auditorías de sitios (LUMIN)
+    # ------------------------------------------------------------------
+    def save_site_audit(
+        self,
+        *,
+        prospect_id: int,
+        url: str,
+        http_status: int | None = None,
+        final_url: str | None = None,
+        ssl_ok: bool | None = None,
+        ssl_days_left: int | None = None,
+        response_ms: int | None = None,
+        mobile_ok: bool | None = None,
+        security_score: int | None = None,
+        relevance_score: int | None = None,
+        hijacked: bool = False,
+        findings: dict[str, Any] | None = None,
+        ai_summary: str | None = None,
+        score: int | None = None,
+    ) -> int:
+        """Guarda una auditoría pasiva de la web de un prospecto."""
+        with self.database.connection() as connection:
+            cursor = connection.execute(
+                """
+                INSERT INTO site_audits (
+                    prospect_id, url, http_status, final_url, ssl_ok,
+                    ssl_days_left, response_ms, mobile_ok, security_score,
+                    relevance_score, hijacked, findings_json, ai_summary,
+                    score, audited_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    prospect_id, url, http_status, final_url,
+                    None if ssl_ok is None else int(ssl_ok),
+                    ssl_days_left, response_ms,
+                    None if mobile_ok is None else int(mobile_ok),
+                    security_score, relevance_score, int(hijacked),
+                    json.dumps(findings or {}, ensure_ascii=False),
+                    ai_summary, score, utc_now(),
+                ),
+            )
+            return int(cursor.lastrowid)
+
+    def latest_audit(self, prospect_id: int) -> dict[str, Any] | None:
+        with self.database.connection() as connection:
+            row = connection.execute(
+                """
+                SELECT * FROM site_audits
+                WHERE prospect_id = ? ORDER BY id DESC LIMIT 1
+                """,
+                (prospect_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        data = dict(row)
+        try:
+            data["findings"] = json.loads(data.pop("findings_json") or "{}")
+        except (TypeError, ValueError):
+            data["findings"] = {}
+        return data
+
+    def list_audits(self, *, limit: int = 50) -> list[dict[str, Any]]:
+        with self.database.connection() as connection:
+            rows = connection.execute(
+                """
+                SELECT a.*, p.business_name, p.phone_e164, p.website
+                FROM site_audits a
+                JOIN prospects p ON p.id = a.prospect_id
+                ORDER BY a.id DESC LIMIT ?
+                """,
+                (max(1, min(limit, 200)),),
+            ).fetchall()
+        salida = []
+        for row in rows:
+            data = dict(row)
+            try:
+                data["findings"] = json.loads(data.pop("findings_json") or "{}")
+            except (TypeError, ValueError):
+                data["findings"] = {}
+            salida.append(data)
+        return salida
+
     def find_prospect(self, phone: str) -> Prospect | None:
         try:
             phone_e164 = normalize_phone(phone)
