@@ -208,24 +208,82 @@ def _sector_matches(texto_norm: str) -> list[str]:
     return sectores
 
 
-def parse_instructions(text: str, *, default_city: str = "") -> tuple[str, str]:
-    """Extrae (sector, ciudad) de una instrucción en lenguaje natural.
+# Países que el propietario puede nombrar; valor = código ISO para
+# el filtro countrycodes de Nominatim.
+PAISES = {
+    "venezuela": "ve", "colombia": "co", "mexico": "mx",
+    "argentina": "ar", "chile": "cl", "peru": "pe", "ecuador": "ec",
+    "bolivia": "bo", "uruguay": "uy", "paraguay": "py", "panama": "pa",
+    "costa rica": "cr", "guatemala": "gt", "honduras": "hn",
+    "el salvador": "sv", "nicaragua": "ni", "cuba": "cu",
+    "dominicana": "do", "puerto rico": "pr", "espana": "es",
+    "estados unidos": "us",
+}
 
-    Tolera instrucciones ricas tipo NEXUS: quita paréntesis, detecta la
-    ciudad tras 'en' delimitada por palabras frontera y reconoce sectores
-    del vocabulario aunque haya criterios, exclusiones u objetivos extra.
+# Palabras clave que introducen una lista de zonas/barrios.
+ZONA_KEYWORDS = (
+    "zonas?", "barrios?", "urbanizaciones?", "lugares?", "alrededores?",
+)
 
-    Ejemplos:
-      'dentistas en Caracas' -> ('dentista', 'Caracas')
-      'Buscar empresas en Caracas de los sectores: barberías,
-       restaurantes y farmacias. Criterios: ...' ->
-       ('barberia restaurante farmacia', 'Caracas')
+
+def _detecta_pais(texto: str) -> str:
+    """Devuelve 'latam' (sin filtro), un código ISO, o 've' por defecto."""
+    if re.search(r"\b(latinoamerica|latam|america latina)\b", texto):
+        return "latam"
+    for nombre, codigo in PAISES.items():
+        if re.search(rf"\b{re.escape(nombre)}\b", texto):
+            return codigo
+    return "ve"
+
+
+def _extrae_zonas(texto: str) -> list[str]:
+    """Zonas/barrios: 'zonas chacao, chacaito' o paréntesis con lista
+    de lugares (sin dígitos)."""
+    zonas: list[str] = []
+    patron = re.compile(
+        r"(?:" + "|".join(ZONA_KEYWORDS) + r")\s*[:\-]?\s*([^.]{3,160}?)(?=[.!?]|$)"
+    )
+    coincidencia = patron.search(texto)
+    if coincidencia:
+        for item in re.split(r",|\sy\s", coincidencia.group(1)):
+            item = item.strip(" .,")
+            if item and len(item.split()) <= 4 and item not in STOPWORDS:
+                zonas.append(item)
+    if not zonas:
+        for m_paren in re.finditer(r"\(([^)]*)\)", texto):
+            contenido = m_paren.group(1)
+            if "," in contenido and not re.search(r"\d", contenido):
+                for item in contenido.split(","):
+                    item = item.strip()
+                    if item and len(item.split()) <= 4:
+                        zonas.append(item)
+    vistas: set[str] = set()
+    unicas: list[str] = []
+    for z in zonas:
+        if z not in vistas:
+            vistas.add(z)
+            unicas.append(z)
+    return unicas[:5]
+
+
+def parse_instructions(
+    text: str, *, default_city: str = ""
+) -> tuple[str, str, list[str], str]:
+    """Extrae (sector, ciudad, zonas, pais) de una instrucción.
+
+    Tolera instrucciones ricas: quita paréntesis del texto principal,
+    detecta la ciudad tras 'en', listas de zonas/barrios y el país
+    (o 'latinoamérica' genérica). Devuelve sectores del vocabulario en
+    orden de aparición.
     """
     limpio = _norm(text)
-    limpio = re.sub(r"\([^)]*\)", " ", limpio)  # quita paréntesis explicativos
+    zonas = _extrae_zonas(limpio)
+    limpio = re.sub(r"\([^)]*\)", " ", limpio)  # quita paréntesis
     limpio = re.sub(r"\s+", " ", limpio).strip(" .,")
     if not limpio:
         raise ValueError("Instrucción vacía")
+
+    pais = _detecta_pais(limpio)
 
     ciudad = ""
     sector_txt = limpio
@@ -249,7 +307,7 @@ def parse_instructions(text: str, *, default_city: str = "") -> tuple[str, str]:
         palabras = [p for p in re.split(r"\W+", sector_txt) if p]
         contenido = [p for p in palabras if p not in STOPWORDS and len(p) > 1]
         sector = " ".join(contenido) or sector_txt.strip()
-    return sector, ciudad or default_city
+    return sector, ciudad or default_city, zonas, pais
 
 
 class ArgoScraper:
@@ -282,7 +340,7 @@ class ArgoScraper:
         if identidad and identidad.location:
             # 'Caracas, Venezuela' -> 'Caracas'
             default_city = identidad.location.split(",")[0].strip()
-        sector, ciudad = parse_instructions(
+        sector, ciudad, zonas, pais = parse_instructions(
             instructions, default_city=default_city
         )
         if not sector:
@@ -290,14 +348,15 @@ class ArgoScraper:
                 "No identifiqué el sector. Usa algo como "
                 "'/tarea argo dentistas en Caracas'."
             )
-        if not ciudad:
+        if not ciudad and not zonas:
             raise ValueError(
-                "No identifiqué la ciudad. Añádela: 'dentistas en Caracas'."
+                "No identifiqué la ciudad ni las zonas. "
+                "Añádelas: 'dentistas en Caracas' o 'farmacias, zonas: chacao'."
             )
 
         report = SearchReport(query_text=instructions, sector=sector, city=ciudad)
         with self._http() as client:
-            leads = self._search_all(client, sector, ciudad, limit)
+            leads = self._search_all(client, sector, ciudad, zonas, pais, limit)
             report.found = len(leads)
             report.businesses = leads
             self._ingest(report, client=client)
@@ -401,62 +460,70 @@ class ArgoScraper:
         client: httpx.Client,
         sector: str,
         ciudad: str,
+        zonas: list[str],
+        pais: str,
         limit: int,
     ) -> list[BusinessLead]:
-        """Prueba el sector y sus sinónimos; fusiona sin duplicar.
+        """Busca en cada zona (o la ciudad) con el sector y sinónimos.
 
         Nominatim permite ~1 req/s: espaciamos las consultas y paramos
-        en cuanto hay resultados suficientes.
+        en cuanto hay resultados suficientes. `pais` es 've' por
+        defecto, un código ISO, o 'latam' sin filtro de país.
         """
-        terminos = [sector]
-        # Cada palabra del sector se busca por separado (más cobertura)
-        # seguida de sus sinónimos. Se deduplica preservando el orden.
-        for palabra in re.split(r"\W+", sector):
+        lugares = zonas[:5] or [ciudad]
+        palabras_sector = [p for p in re.split(r"\W+", sector) if p]
+        terminos = [sector] + palabras_sector[:3]
+        for palabra in palabras_sector:
             for candidato in _singulares(palabra):
-                if candidato not in terminos:
-                    terminos.append(candidato)
                 for sinonimo in SECTOR_SYNONYMS.get(candidato, []):
                     if sinonimo not in terminos:
                         terminos.append(sinonimo)
-        terminos = terminos[:6]
+        terminos = terminos[:8]
 
+        country_code = None if pais == "latam" else pais
         leads: list[BusinessLead] = []
         vistos: set[tuple[Any, ...]] = set()
-        for indice, termino in enumerate(terminos):
-            if indice:
-                time.sleep(1.1)  # cortesía con Nominatim
-            try:
-                lote = self._search(client, termino, ciudad, limit)
-            except httpx.HTTPError as exc:
-                logger.warning("Nominatim falló con %r: %s", termino, exc)
-                continue
-            for lead in lote:
-                clave = self._lead_key(lead)
-                if clave in vistos:
+        consultas = 0
+        for lugar in lugares:
+            for termino in terminos:
+                if consultas >= 10 or len(leads) >= 30:
+                    break
+                if consultas:
+                    time.sleep(1.1)  # cortesía con Nominatim
+                consultas += 1
+                try:
+                    lote = self._search_q(
+                        client, termino, lugar, country_code, limit
+                    )
+                except httpx.HTTPError as exc:
+                    logger.warning("Nominatim falló con %r: %s", termino, exc)
                     continue
-                vistos.add(clave)
-                leads.append(lead)
-            if len(leads) >= 10:
+                for lead in lote:
+                    clave = self._lead_key(lead)
+                    if clave in vistos:
+                        continue
+                    vistos.add(clave)
+                    leads.append(lead)
+                if len(leads) >= 12:
+                    break
+            if consultas >= 10 or len(leads) >= 30:
                 break
         return leads
 
-    def _search(
+    def _search_q(
         self,
         client: httpx.Client,
         sector: str,
-        ciudad: str,
+        lugar: str,
+        country_code: str | None,
         limit: int,
     ) -> list[BusinessLead]:
-        """Busca POIs en Nominatim (OpenStreetMap) por sector y ciudad.
+        """Busca POIs en Nominatim por sector y lugar (ciudad o zona).
 
-        Nominatim respeta el país si la ciudad no lo trae: 'Valencia'
-        sola es ambigua, 'Valencia, Venezuela' no.
+        `country_code` es el filtro duro de país; None = sin restricción
+        (modo 'latinoamérica').
         """
-        destino = ciudad if "," in ciudad else f"{ciudad}, Venezuela"
-        # Si el usuario no especificó país, se asumió Venezuela: el filtro
-        # duro countrycodes=ve evita falsos positivos de fuzzy match.
-        solo_venezuela = "," not in ciudad
-        consulta = f"{sector} en {destino}"
+        consulta = f"{sector} en {lugar}"
         params = {
             "q": consulta,
             "format": "jsonv2",
@@ -465,8 +532,8 @@ class ArgoScraper:
             "limit": min(limit, MAX_POIS),
             "accept-language": "es",
         }
-        if solo_venezuela:
-            params["countrycodes"] = "ve"
+        if country_code:
+            params["countrycodes"] = country_code
         respuesta = client.get(
             NOMINATIM_URL,
             params=params,
@@ -480,7 +547,7 @@ class ArgoScraper:
         for item in resultados:
             if not isinstance(item, dict):
                 continue
-            lead = self._result_to_lead(item, sector, ciudad, solo_venezuela)
+            lead = self._result_to_lead(item, sector, lugar, country_code)
             if lead is None or not lead.name:
                 continue
             # Dedup por nombre+zona: Nominatim repite POIs con variantes.
@@ -496,7 +563,7 @@ class ArgoScraper:
         item: dict[str, Any],
         sector: str,
         city: str,
-        solo_venezuela: bool = False,
+        country_code: str | None = None,
     ) -> BusinessLead | None:
         """Convierte un resultado Nominatim en lead; None si no es POI útil."""
         clase = str(item.get("class") or "")
@@ -507,12 +574,12 @@ class ArgoScraper:
         if not isinstance(address, dict):
             address = {}
         else:
-            # Filtro de país: Nominatim devuelve falsos positivos de otros
-            # países cuando la consulta es ambigua.
+            # Doble filtro de país: countrycodes en la query y esta
+            # verificación por si Nominatim relaja el filtro.
             if (
-                solo_venezuela
+                country_code
                 and address.get("country_code")
-                and str(address["country_code"]).lower() != "ve"
+                and str(address["country_code"]).lower() != country_code
             ):
                 return None
 

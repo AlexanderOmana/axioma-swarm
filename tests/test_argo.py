@@ -12,13 +12,15 @@ from core.security import InvalidPhoneError
 
 
 def test_parse_instructions_sector_y_ciudad() -> None:
-    sector, ciudad = parse_instructions("dentistas en Caracas")
+    sector, ciudad, zonas, pais = parse_instructions("dentistas en Caracas")
     assert sector == "dentista"
     assert ciudad == "caracas"
+    assert zonas == []
+    assert pais == "ve"
 
 
 def test_parse_instructions_quita_muletillas() -> None:
-    sector, ciudad = parse_instructions(
+    sector, ciudad, _, _ = parse_instructions(
         "buscar restaurantes sin web en Valencia"
     )
     assert "restaurante" in sector
@@ -35,16 +37,36 @@ def test_parse_instructions_instruccion_rica_nexus() -> None:
         "Instagram con baja actividad. Extraer: nombre, teléfono, dirección. "
         "Objetivo: 20-30 prospectos. Guardar en BD como nuevos."
     )
-    sector, ciudad = parse_instructions(texto)
+    sector, ciudad, zonas, _ = parse_instructions(texto)
     assert ciudad == "caracas"
     for esperado in ("barberia", "restaurante", "farmacia"):
         assert esperado in sector
     assert "criterios" not in sector and "objetivo" not in sector
+    # Los paréntesis con lista de lugares se interpretan como zonas.
+    assert "chacao" in zonas
 
 
 def test_parse_instructions_sin_ciudad_usa_default() -> None:
-    _, ciudad = parse_instructions("farmacias", default_city="Caracas")
+    _, ciudad, _, _ = parse_instructions("farmacias", default_city="Caracas")
     assert ciudad == "Caracas"
+
+
+def test_parse_instructions_zonas_y_latam() -> None:
+    texto = (
+        "Tiendas de barberia y restaurantes sin web, tamaño pequeño, "
+        "zonas: chacao, chacaito, terrazas de avila, plaza venezuela. "
+        "En latinoamerica no solo venezuela."
+    )
+    sector, _ciudad, zonas, pais = parse_instructions(texto)
+    assert "barberia" in sector and "restaurante" in sector
+    assert pais == "latam"
+    assert "chacao" in zonas and "plaza venezuela" in zonas
+
+
+def test_parse_instructions_pais_explicito() -> None:
+    _, ciudad, _, pais = parse_instructions("farmacias en medellin, colombia")
+    assert pais == "co"
+    assert "medellin" in ciudad
 
 
 def test_lead_e164_formatos() -> None:
