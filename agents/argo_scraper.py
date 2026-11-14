@@ -360,9 +360,27 @@ class ArgoScraper:
             report.found = len(leads)
             report.businesses = leads
             self._ingest(report, client=client)
+            self._rescue(client, report)
         if enrich:
             self._enrich(report)
         return report
+
+    def _rescue(self, client: httpx.Client, report: SearchReport) -> None:
+        """Intenta promover leads crudos recién guardados vía búsqueda web."""
+        from agents.argo_rescue import rescue_raw_leads
+
+        try:
+            resultado = rescue_raw_leads(
+                self.memory, limit=5, client=client, delay=1.5
+            )
+        except Exception as exc:  # noqa: BLE001 - rescate nunca rompe la búsqueda
+            logger.warning("Rescate ARGO falló: %s", exc)
+            return
+        if resultado.promoted or resultado.found_instagram:
+            report.errors.append(
+                f"rescate: {resultado.promoted} promovidos, "
+                f"{resultado.found_instagram} con IG"
+            )
 
     def _enrich(self, report: SearchReport) -> None:
         """Sonda web + clasificación IA local sobre los mejores prospectos."""

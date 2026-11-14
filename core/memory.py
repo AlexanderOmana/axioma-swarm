@@ -202,6 +202,23 @@ class MemoryStore:
             ).fetchone()
         return int(row["n"]) if row else 0
 
+    def list_raw_leads(self, *, limit: int = 50) -> list[dict[str, Any]]:
+        with self.database.connection() as connection:
+            rows = connection.execute(
+                """
+                SELECT id, name, sector, city, zone, lat, lon, phone_raw,
+                       website, instagram, source_ref
+                FROM raw_leads ORDER BY id DESC LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def delete_raw_lead(self, lead_id: int) -> None:
+        """Elimina un lead crudo ya promovido a prospecto."""
+        with self.database.connection() as connection:
+            connection.execute("DELETE FROM raw_leads WHERE id = ?", (lead_id,))
+
     def find_prospect(self, phone: str) -> Prospect | None:
         try:
             phone_e164 = normalize_phone(phone)
