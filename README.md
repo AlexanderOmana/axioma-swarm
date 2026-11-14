@@ -72,11 +72,16 @@ NEXUS ya puede encolar tareas para cualquiera de los cinco agentes:
 ARGO está implementado: `/tarea argo <sector> en <ciudad>` ejecuta la
 búsqueda en el momento (OpenStreetMap/Nominatim, gratis y sin API key),
 registra los prospectos con su brecha digital y devuelve el resumen.
+Después enriquece los 5 prospectos con mayor brecha: sonda la web real
+(título, mobile, emails, Instagram) y los clasifica con el **LLM local
+de Ollama** (tamaño, encaje con tus servicios, ángulo de venta y ficha).
+Si Ollama está caído, ARGO sigue funcionando con datos deterministas.
 También se puede drenar la cola desde CLI:
 
 ```bash
 python -m agents.argo_scraper "farmacias en caracas" --limit 20
 python -m agents.argo_scraper --tasks
+python -m agents.argo_scraper "dentistas en caracas" --no-enrich
 ```
 
 Los datos externos se tratan como no confiables: ARGO normaliza teléfonos

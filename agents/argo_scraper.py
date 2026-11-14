@@ -13,19 +13,24 @@ reporta a NEXUS.
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import logging
 import re
+import time
 import unicodedata
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 import httpx
 
+from agents.argo_enrich import enrich_many
+from core.llm import LLMClient
 from core.security import InvalidPhoneError, normalize_phone
 
 if TYPE_CHECKING:
     from core.memory import MemoryStore
+    from core.models import Prospect
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +49,13 @@ POI_CLASSES = {
     "leisure",
     "office",
     "craft",
+}
+
+# Palabras de vía: un "nombre" que empieza por ellas y trae número es una
+# dirección, no un negocio.
+CALLE_WORDS = {
+    "calle", "avenida", "av", "cra", "carretera", "urb", "urbanizacion",
+    "sector", "edificio", "transversal", "diagonal", "callejon", "carrera",
 }
 
 # Etiquetas de contacto que delatan un negocio aprovechable.
@@ -69,6 +81,33 @@ STOPWORDS = {
     "con", "sin", "que", "tengan", "tenga", "tienen", "tiene", "para", "por",
     "web", "pagina", "página", "presencia", "digital", "todo", "todos",
     "mas", "más", "cerca", "cercanos", "sobre", "donde", "hay",
+}
+
+# Sinónimos de sector para ampliar la búsqueda en Nominatim cuando la
+# primera consulta devuelve pocos resultados. Claves normalizadas.
+SECTOR_SYNONYMS: dict[str, list[str]] = {
+    "dentista": ["odontologo", "odontologia", "clinica dental"],
+    "odontologo": ["dentista", "odontologia"],
+    "barberia": ["peluqueria", "barberia"],
+    "taller": ["mecanica", "servicio tecnico"],
+    "gimnasio": ["fitness", "gimnasio"],
+    "restaurante": ["arepera", "restaurant", "comida"],
+    "arepera": ["restaurante", "comida"],
+    "comida": ["restaurante", "arepera"],
+    "farmacia": ["drogueria"],
+    "veterinaria": ["veterinario", "mascotas"],
+    "panaderia": ["reposteria", "panaderia"],
+    "cafe": ["cafeteria"],
+    "bar": ["cerveceria", "pub"],
+    "hotel": ["posada", "hospedaje"],
+    "posada": ["hotel", "hospedaje"],
+    "hospedaje": ["posada", "hotel"],
+    "ferreteria": ["materiales construccion"],
+    "licoreria": ["vinoteca"],
+    "medico": ["clinica", "consultorio"],
+    "clinica": ["consultorio", "medico"],
+    "consultorio": ["clinica", "medico"],
+    "spa": ["masajes"],
 }
 
 
@@ -100,6 +139,7 @@ class SearchReport:
     errors: int = 0
     gap_counts: dict[str, int] = field(default_factory=dict)
     businesses: list[BusinessLead] = field(default_factory=list)
+    prospects: list[Prospect] = field(default_factory=list)
 
 
 def _norm(text: str) -> str:
@@ -159,14 +199,22 @@ class ArgoScraper:
         memory: MemoryStore,
         *,
         client: httpx.Client | None = None,
+        llm: LLMClient | None = None,
     ) -> None:
         self.memory = memory
         self._client = client
+        self.llm = llm
 
     # ------------------------------------------------------------------
     # API pública
     # ------------------------------------------------------------------
-    def run_query(self, instructions: str, *, limit: int = MAX_POIS) -> SearchReport:
+    def run_query(
+        self,
+        instructions: str,
+        *,
+        limit: int = MAX_POIS,
+        enrich: bool = True,
+    ) -> SearchReport:
         """Ejecuta una búsqueda libre y devuelve el reporte con el resumen."""
         identidad = self.memory.get_identity()
         default_city = ""
@@ -188,11 +236,49 @@ class ArgoScraper:
 
         report = SearchReport(query_text=instructions, sector=sector, city=ciudad)
         with self._http() as client:
-            leads = self._search(client, sector, ciudad, limit)
+            leads = self._search_all(client, sector, ciudad, limit)
             report.found = len(leads)
             report.businesses = leads
             self._ingest(report, client=client)
+        if enrich:
+            self._enrich(report)
         return report
+
+    def _enrich(self, report: SearchReport) -> None:
+        """Sonda web + clasificación IA local sobre los mejores prospectos."""
+        if not report.prospects or self.llm is None:
+            return
+        prioridad = {"alto": 0, "medio": 1, "bajo": 2}
+        objetivos = sorted(
+            report.prospects,
+            key=lambda p: prioridad.get(p.digital_gap or "", 3),
+        )
+        try:
+            actualizaciones = asyncio.run(
+                enrich_many(objetivos, llm=self.llm)
+            )
+        except Exception as exc:  # noqa: BLE001 - nunca rompe la búsqueda
+            logger.warning("Enriquecimiento ARGO falló: %s", exc)
+            return
+        for item in actualizaciones:
+            try:
+                actual = self.memory.find_prospect(item["phone"])
+                if actual is None:
+                    continue
+                self.memory.register_prospect(
+                    business_name=actual.business_name,
+                    phone=actual.phone_e164,
+                    email=item["email"] or actual.email,
+                    sector=actual.sector,
+                    city=actual.city,
+                    website=actual.website,
+                    instagram=item["instagram"] or actual.instagram,
+                    source=actual.source,
+                    digital_gap=item["digital_gap"] or actual.digital_gap,
+                    notes=item["notes"],
+                )
+            except Exception as exc:  # noqa: BLE001 - un prospecto no tumba el lote
+                logger.warning("No se pudo enriquecer %s: %s", item["phone"], exc)
 
     def run_task(self, task_id: int) -> str:
         """Ejecuta una tarea 'argo' pendiente y devuelve el resumen."""
@@ -241,6 +327,58 @@ class ArgoScraper:
     # ------------------------------------------------------------------
     # Búsqueda en fuentes abiertas
     # ------------------------------------------------------------------
+    @staticmethod
+    def _lead_key(lead: BusinessLead) -> tuple[Any, ...]:
+        return (
+            _norm(lead.name),
+            round(lead.lat or 0.0, 3),
+            round(lead.lon or 0.0, 3),
+        )
+
+    def _search_all(
+        self,
+        client: httpx.Client,
+        sector: str,
+        ciudad: str,
+        limit: int,
+    ) -> list[BusinessLead]:
+        """Prueba el sector y sus sinónimos; fusiona sin duplicar.
+
+        Nominatim permite ~1 req/s: espaciamos las consultas y paramos
+        en cuanto hay resultados suficientes.
+        """
+        terminos = [sector]
+        for palabra in re.split(r"\W+", sector):
+            candidatos = [palabra]
+            if palabra.endswith("es") and len(palabra) > 4:
+                candidatos.append(palabra[:-2])
+            if palabra.endswith("s"):
+                candidatos.append(palabra[:-1])
+            for candidato in candidatos:
+                for sinonimo in SECTOR_SYNONYMS.get(candidato, []):
+                    if sinonimo not in terminos:
+                        terminos.append(sinonimo)
+
+        leads: list[BusinessLead] = []
+        vistos: set[tuple[Any, ...]] = set()
+        for indice, termino in enumerate(terminos[:3]):
+            if indice:
+                time.sleep(1.1)  # cortesía con Nominatim
+            try:
+                lote = self._search(client, termino, ciudad, limit)
+            except httpx.HTTPError as exc:
+                logger.warning("Nominatim falló con %r: %s", termino, exc)
+                continue
+            for lead in lote:
+                clave = self._lead_key(lead)
+                if clave in vistos:
+                    continue
+                vistos.add(clave)
+                leads.append(lead)
+            if len(leads) >= 10:
+                break
+        return leads
+
     def _search(
         self,
         client: httpx.Client,
@@ -254,27 +392,30 @@ class ArgoScraper:
         sola es ambigua, 'Valencia, Venezuela' no.
         """
         destino = ciudad if "," in ciudad else f"{ciudad}, Venezuela"
-        # Si el usuario no especificó país, se asumió Venezuela: filtramos
-        # resultados de otros países que Nominatim devuelve por fuzzy match.
+        # Si el usuario no especificó país, se asumió Venezuela: el filtro
+        # duro countrycodes=ve evita falsos positivos de fuzzy match.
         solo_venezuela = "," not in ciudad
         consulta = f"{sector} en {destino}"
+        params = {
+            "q": consulta,
+            "format": "jsonv2",
+            "addressdetails": 1,
+            "extratags": 1,
+            "limit": min(limit, MAX_POIS),
+            "accept-language": "es",
+        }
+        if solo_venezuela:
+            params["countrycodes"] = "ve"
         respuesta = client.get(
             NOMINATIM_URL,
-            params={
-                "q": consulta,
-                "format": "jsonv2",
-                "addressdetails": 1,
-                "extratags": 1,
-                "limit": min(limit, MAX_POIS),
-                "accept-language": "es",
-            },
+            params=params,
             headers={"User-Agent": USER_AGENT},
             timeout=20.0,
         )
         respuesta.raise_for_status()
         resultados = respuesta.json()
         leads: list[BusinessLead] = []
-        vistos: set[str] = set()
+        vistos: set[tuple[Any, ...]] = set()
         for item in resultados:
             if not isinstance(item, dict):
                 continue
@@ -282,11 +423,7 @@ class ArgoScraper:
             if lead is None or not lead.name:
                 continue
             # Dedup por nombre+zona: Nominatim repite POIs con variantes.
-            clave = (
-                _norm(lead.name),
-                round(lead.lat or 0.0, 3),
-                round(lead.lon or 0.0, 3),
-            )
+            clave = self._lead_key(lead)
             if clave in vistos:
                 continue
             vistos.add(clave)
@@ -321,7 +458,13 @@ class ArgoScraper:
         tiene_contacto = any(
             clave in extratags or clave in address for clave in CONTACT_TAGS
         )
-        if clase not in POI_CLASSES and not tiene_contacto:
+        # Nominatim a veces omite 'class'; 'type' también delata un POI
+        # categorizado. Las calles se filtran después por el nombre.
+        if (
+            clase not in POI_CLASSES
+            and not item.get("type")
+            and not tiene_contacto
+        ):
             return None
 
         nombre = str(item.get("name") or "").strip()
@@ -329,6 +472,13 @@ class ArgoScraper:
             partes = str(item.get("display_name") or "").split(",")
             nombre = partes[0].strip() if partes else ""
         if not nombre:
+            return None
+        # Direcciones que Nominatim cuela como POIs: empiezan por palabra
+        # de vía y contienen un número ('Calle Falsa 123').
+        tokens = _norm(nombre).split()
+        if tokens and any(
+            t.strip(".") in CALLE_WORDS for t in tokens[:2]
+        ) and any(re.search(r"\d", t) for t in tokens):
             return None
 
         phone_raw = next(
@@ -432,7 +582,7 @@ class ArgoScraper:
                 notas.append("sin presencia web detectada")
 
             try:
-                self.memory.register_prospect(
+                prospecto = self.memory.register_prospect(
                     business_name=lead.name,
                     phone=phone,
                     sector=lead.sector,
@@ -446,6 +596,7 @@ class ArgoScraper:
                 )
                 report.registered += 1
                 report.gap_counts[gap] = report.gap_counts.get(gap, 0) + 1
+                report.prospects.append(prospecto)
             except Exception as exc:  # noqa: BLE001 - un lead no tumba el lote
                 report.errors += 1
                 logger.warning("ARGO omitió %r: %s", lead.name, exc)
@@ -497,6 +648,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--tasks", action="store_true", help="Procesar tareas argo pendientes"
     )
+    parser.add_argument(
+        "--no-enrich",
+        action="store_true",
+        help="Saltar el enriquecimiento con IA local",
+    )
     parser.add_argument("--limit", type=int, default=MAX_POIS)
     args = parser.parse_args(argv)
 
@@ -509,7 +665,7 @@ def main(argv: list[str] | None = None) -> int:
     configure_logging(settings)
     memory = MemoryStore(Database(settings.database_path))
     memory.initialize()
-    argo = ArgoScraper(memory)
+    argo = ArgoScraper(memory, llm=LLMClient.local(settings))
 
     if args.tasks:
         for resumen in argo.process_pending(limit=args.limit):
@@ -517,7 +673,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.query:
         try:
-            print(argo.summary(argo.run_query(args.query, limit=args.limit)))
+            reporte = argo.run_query(
+                args.query, limit=args.limit, enrich=not args.no_enrich
+            )
+            print(argo.summary(reporte))
         except Exception as exc:  # noqa: BLE001 - CLI debe mostrar el error
             print(f"Error: {exc}")
             return 1

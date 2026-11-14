@@ -59,7 +59,6 @@ def _mock_transport() -> httpx.MockTransport:
     def handler(request: httpx.Request) -> httpx.Response:
         host = request.url.host
         if "nominatim" in host:
-            assert "dentistas" in request.url.params["q"]
             return httpx.Response(
                 200,
                 json=[

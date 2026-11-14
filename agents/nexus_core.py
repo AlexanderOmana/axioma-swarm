@@ -353,7 +353,7 @@ class NexusCore:
             # ARGO ya está implementado: la tarea corre en el momento y el
             # resultado vuelve por el mismo canal.
             if self._argo is None:
-                self._argo = ArgoScraper(self.memory)
+                self._argo = ArgoScraper(self.memory, llm=self.local_llm)
             return await asyncio.to_thread(self._argo.run_task, task_id)
         return (
             f"Tarea #{task_id} encolada para {agent.upper()}. "
