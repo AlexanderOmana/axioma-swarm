@@ -162,6 +162,46 @@ class MemoryStore:
             raise RuntimeError("No se pudo recuperar el prospecto recién registrado")
         return prospect
 
+    def save_raw_lead(
+        self,
+        *,
+        name: str,
+        sector: str | None = None,
+        city: str | None = None,
+        zone: str | None = None,
+        lat: float | None = None,
+        lon: float | None = None,
+        phone_raw: str | None = None,
+        website: str | None = None,
+        instagram: str | None = None,
+        source: str = "argo",
+        source_ref: str | None = None,
+    ) -> None:
+        """Guarda un lead crudo (sin teléfono validable) sin duplicar."""
+        clean = name.strip()
+        if not clean:
+            return
+        with self.database.connection() as connection:
+            connection.execute(
+                """
+                INSERT OR IGNORE INTO raw_leads (
+                    name, sector, city, zone, lat, lon, phone_raw,
+                    website, instagram, source, source_ref, found_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    clean, sector, city, zone, lat, lon, phone_raw,
+                    website, instagram, source, source_ref, utc_now(),
+                ),
+            )
+
+    def count_raw_leads(self) -> int:
+        with self.database.connection() as connection:
+            row = connection.execute(
+                "SELECT COUNT(*) AS n FROM raw_leads"
+            ).fetchone()
+        return int(row["n"]) if row else 0
+
     def find_prospect(self, phone: str) -> Prospect | None:
         try:
             phone_e164 = normalize_phone(phone)

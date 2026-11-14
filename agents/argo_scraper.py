@@ -700,7 +700,21 @@ class ArgoScraper:
                     except InvalidPhoneError:
                         continue
             if phone is None:
+                # No se bota: queda como lead crudo para enriquecer
+                # después (buscar IG/web o cruzar con otra fuente).
                 report.skipped_no_phone += 1
+                self.memory.save_raw_lead(
+                    name=lead.name,
+                    sector=lead.sector,
+                    city=lead.city,
+                    zone=report.city,
+                    lat=lead.lat,
+                    lon=lead.lon,
+                    phone_raw=lead.phone_raw,
+                    website=lead.website,
+                    instagram=lead.instagram,
+                    source_ref=lead.source_ref,
+                )
                 continue
 
             website_ok = False
@@ -764,7 +778,8 @@ class ArgoScraper:
             f"ARGO completó «{report.query_text}»:\n"
             f"- {report.found} negocios encontrados en OpenStreetMap\n"
             f"- {report.registered} registrados/actualizados como prospectos\n"
-            f"- {report.skipped_no_phone} omitidos sin teléfono, "
+            f"- {report.skipped_no_phone} guardados como leads crudos "
+            f"(sin teléfono válido, enriquecibles después), "
             f"{report.skipped_bad_phone} con teléfono inválido\n"
             f"- Brecha digital: {gaps}\n"
             "Revisa la lista con /prospectos."

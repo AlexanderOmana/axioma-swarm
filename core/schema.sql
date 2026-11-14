@@ -123,6 +123,29 @@ CREATE TABLE IF NOT EXISTS memory_kv (
     PRIMARY KEY (scope, key)
 );
 
+
+-- Leads crudos de ARGO: negocios encontrados sin teléfono/contacto
+-- validable. No son prospectos (prospects exige phone_e164 único);
+-- se conservan para enriquecer después (IG, web, Google Places).
+CREATE TABLE IF NOT EXISTS raw_leads (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    sector TEXT,
+    city TEXT,
+    zone TEXT,
+    lat REAL,
+    lon REAL,
+    phone_raw TEXT,
+    website TEXT,
+    instagram TEXT,
+    source TEXT NOT NULL DEFAULT 'argo',
+    source_ref TEXT,
+    found_at TEXT NOT NULL,
+    UNIQUE (name, lat, lon)
+);
+
+CREATE INDEX IF NOT EXISTS idx_raw_leads_sector ON raw_leads (sector, city);
+
 -- Única puerta de salida de WhatsApp. No consultar prospects directamente
 -- para enviar: usar siempre esta vista y auditarla.
 CREATE VIEW IF NOT EXISTS v_whatsapp_authorized AS
