@@ -58,6 +58,7 @@ class WebsiteProbe:
     mobile_friendly: bool = False
     emails: list[str] = field(default_factory=list)
     instagram: str | None = None
+    phones: list[str] = field(default_factory=list)
 
 
 def probe_website(url: str) -> WebsiteProbe:
@@ -81,15 +82,33 @@ def probe_website(url: str) -> WebsiteProbe:
 
         emails: list[str] = []
         instagram = None
+        phones: list[str] = []
         for enlace in soup.find_all("a", href=True):
             href = str(enlace["href"])
             if href.lower().startswith("mailto:"):
                 correo = href[7:].split("?")[0].strip()
                 if EMAIL_RE.fullmatch(correo) and correo not in emails:
                     emails.append(correo)
+            if href.lower().startswith("tel:"):
+                numero = href[4:].split("?")[0].strip()
+                if numero and numero not in phones:
+                    phones.append(numero)
             low = href.lower()
             if "instagram.com" in low and instagram is None:
                 instagram = href.strip()[:120]
+        # Teléfonos en texto visible: móviles 04XX-XXXXXXX y fijos
+        # 02X-XXXXXXX venezolanos, con o sin prefijo internacional.
+        texto_plano = soup.get_text(" ", strip=True)
+        for candidato in re.findall(
+            r"(?:\+?58[\s\-]?)?(?:0?4\d{2}|0?2\d{2})[\s\-]?\d{3}[\s\-]?\d{4}",
+            texto_plano,
+        ):
+            limpio = re.sub(r"[\s\-()]", "", candidato)
+            if limpio not in phones and len(limpio) >= 10:
+                phones.append(limpio)
+            if len(phones) >= 3:
+                break
+        sonda.phones = phones[:3]
         for correo in EMAIL_RE.findall(respuesta.text[:200_000]):
             if correo not in emails and not correo.lower().endswith((
                 ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"

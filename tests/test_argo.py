@@ -13,7 +13,7 @@ from core.security import InvalidPhoneError
 
 def test_parse_instructions_sector_y_ciudad() -> None:
     sector, ciudad = parse_instructions("dentistas en Caracas")
-    assert sector == "dentistas"
+    assert sector == "dentista"
     assert ciudad == "caracas"
 
 
@@ -21,9 +21,25 @@ def test_parse_instructions_quita_muletillas() -> None:
     sector, ciudad = parse_instructions(
         "buscar restaurantes sin web en Valencia"
     )
-    assert "restaurantes" in sector
+    assert "restaurante" in sector
     assert "buscar" not in sector and "web" not in sector
     assert ciudad == "valencia"
+
+
+def test_parse_instructions_instruccion_rica_nexus() -> None:
+    """Instrucciones con criterios, paréntesis y objetivos (estilo NEXUS)."""
+    texto = (
+        "Buscar empresas en Caracas (Chacao, Chacaíto, Terrazas del Ávila, "
+        "Plaza Venezuela) de los sectores: barberías, restaurantes, farmacias. "
+        "Criterios: tamaño pequeño-mediano, SIN página web detectable, "
+        "Instagram con baja actividad. Extraer: nombre, teléfono, dirección. "
+        "Objetivo: 20-30 prospectos. Guardar en BD como nuevos."
+    )
+    sector, ciudad = parse_instructions(texto)
+    assert ciudad == "caracas"
+    for esperado in ("barberia", "restaurante", "farmacia"):
+        assert esperado in sector
+    assert "criterios" not in sector and "objetivo" not in sector
 
 
 def test_parse_instructions_sin_ciudad_usa_default() -> None:

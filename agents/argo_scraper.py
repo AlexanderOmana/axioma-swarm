@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
-from agents.argo_enrich import enrich_many
+from agents.argo_enrich import enrich_many, probe_website
 from core.llm import LLMClient
 from core.security import InvalidPhoneError, normalize_phone
 
@@ -166,28 +166,89 @@ def _lead_e164(raw_phone: str) -> str:
     raise InvalidPhoneError("Formato de teléfono no venezolano o inválido")
 
 
+# Vocabulario de sectores que ARGO sabe reconocer en texto libre.
+# Se usa para extraer el sector de instrucciones complejas (por ejemplo
+# las que redacta NEXUS con criterios, exclusiones y objetivos).
+SECTOR_VOCAB = set(SECTOR_SYNONYMS) | {
+    "optica", "floristeria", "lavanderia", "joyeria", "zapateria",
+}
+
+# Fronteras que delimitan el nombre de la ciudad dentro de la frase.
+_CITY_BOUNDARY = (
+    "de", "del", "en", "con", "sin", "los", "las", "el", "la", "y", "o",
+    "u", "para", "por", "que", "criterios?", "objetivo", "extraer",
+    "guardar", "señales?", "senales?", "incluir", "excluir", "filtrar",
+    "priorizar", "buscar", "tamaño", "tamano", "negocios?", "empresas?",
+    "tener", "tengan", "tenga", "tienen", "tiene", "muy", "mas", "menos",
+    "cerca", "sobre", "donde", "hay", "detectable", "reales?", "locales?",
+    "fijos?", "sobre", "dedicados?", "especializados?",
+)
+
+
+def _singulares(palabra: str) -> list[str]:
+    """Variantes singular/plural de una palabra normalizada."""
+    candidatos = [palabra]
+    if palabra.endswith("es") and len(palabra) > 4:
+        candidatos.append(palabra[:-2])
+    if palabra.endswith("s"):
+        candidatos.append(palabra[:-1])
+    return candidatos
+
+
+def _sector_matches(texto_norm: str) -> list[str]:
+    """Sectores del vocabulario presentes en el texto, en orden de aparición."""
+    sectores: list[str] = []
+    for palabra in re.split(r"\W+", texto_norm):
+        if not palabra:
+            continue
+        for candidato in _singulares(palabra):
+            if candidato in SECTOR_VOCAB and candidato not in sectores:
+                sectores.append(candidato)
+                break
+    return sectores
+
+
 def parse_instructions(text: str, *, default_city: str = "") -> tuple[str, str]:
     """Extrae (sector, ciudad) de una instrucción en lenguaje natural.
 
-    Ejemplos: 'dentistas en Caracas' -> ('dentistas', 'Caracas');
-    'buscar restaurantes sin web en Valencia' -> ('restaurantes', 'Valencia').
+    Tolera instrucciones ricas tipo NEXUS: quita paréntesis, detecta la
+    ciudad tras 'en' delimitada por palabras frontera y reconoce sectores
+    del vocabulario aunque haya criterios, exclusiones u objetivos extra.
+
+    Ejemplos:
+      'dentistas en Caracas' -> ('dentista', 'Caracas')
+      'Buscar empresas en Caracas de los sectores: barberías,
+       restaurantes y farmacias. Criterios: ...' ->
+       ('barberia restaurante farmacia', 'Caracas')
     """
-    limpio = _norm(text).strip()
+    limpio = _norm(text)
+    limpio = re.sub(r"\([^)]*\)", " ", limpio)  # quita paréntesis explicativos
+    limpio = re.sub(r"\s+", " ", limpio).strip(" .,")
     if not limpio:
         raise ValueError("Instrucción vacía")
 
     ciudad = ""
     sector_txt = limpio
-    coincidencia = re.search(r"\ben\s+(.+)$", limpio)
+    patron_ciudad = re.compile(
+        r"\ben\s+([a-zñüáéíóú][a-zñüáéíóú ]{0,38}?)"
+        r"(?=\s+(?:" + "|".join(_CITY_BOUNDARY) + r")\b|[.,;:]|$)"
+    )
+    coincidencia = patron_ciudad.search(limpio)
     if coincidencia:
-        posible_ciudad = coincidencia.group(1).strip(" .,")
-        if posible_ciudad and len(posible_ciudad.split()) <= 3:
-            ciudad = posible_ciudad
-            sector_txt = limpio[: coincidencia.start()].strip(" .,")
+        posible = coincidencia.group(1).strip(" .,")
+        if posible and len(posible.split()) <= 3:
+            ciudad = posible
+            sector_txt = (
+                limpio[: coincidencia.start()] + " " + limpio[coincidencia.end() :]
+            ).strip(" .,")
 
-    palabras = [p for p in re.split(r"\W+", sector_txt) if p]
-    contenido = [p for p in palabras if p not in STOPWORDS and len(p) > 1]
-    sector = " ".join(contenido) or sector_txt.strip()
+    sectores = _sector_matches(sector_txt)
+    if sectores:
+        sector = " ".join(sectores)
+    else:
+        palabras = [p for p in re.split(r"\W+", sector_txt) if p]
+        contenido = [p for p in palabras if p not in STOPWORDS and len(p) > 1]
+        sector = " ".join(contenido) or sector_txt.strip()
     return sector, ciudad or default_city
 
 
@@ -348,20 +409,20 @@ class ArgoScraper:
         en cuanto hay resultados suficientes.
         """
         terminos = [sector]
+        # Cada palabra del sector se busca por separado (más cobertura)
+        # seguida de sus sinónimos. Se deduplica preservando el orden.
         for palabra in re.split(r"\W+", sector):
-            candidatos = [palabra]
-            if palabra.endswith("es") and len(palabra) > 4:
-                candidatos.append(palabra[:-2])
-            if palabra.endswith("s"):
-                candidatos.append(palabra[:-1])
-            for candidato in candidatos:
+            for candidato in _singulares(palabra):
+                if candidato not in terminos:
+                    terminos.append(candidato)
                 for sinonimo in SECTOR_SYNONYMS.get(candidato, []):
                     if sinonimo not in terminos:
                         terminos.append(sinonimo)
+        terminos = terminos[:6]
 
         leads: list[BusinessLead] = []
         vistos: set[tuple[Any, ...]] = set()
-        for indice, termino in enumerate(terminos[:3]):
+        for indice, termino in enumerate(terminos):
             if indice:
                 time.sleep(1.1)  # cortesía con Nominatim
             try:
@@ -551,14 +612,28 @@ class ArgoScraper:
 
     def _ingest(self, report: SearchReport, *, client: httpx.Client) -> None:
         """Registra cada lead válido en la memoria de NEXUS."""
+        recuperaciones = 0
         for lead in report.businesses:
-            if not lead.phone_raw:
+            phone: str | None = None
+            if lead.phone_raw:
+                try:
+                    phone = _lead_e164(lead.phone_raw)
+                except InvalidPhoneError:
+                    report.skipped_bad_phone += 1
+                    continue
+            elif lead.website and recuperaciones < 12:
+                # Sin teléfono en OSM pero con web: la página puede
+                # publicar tel: o un número visible. Se intenta rescatar.
+                recuperaciones += 1
+                sonda = probe_website(lead.website)
+                for candidato in sonda.phones:
+                    try:
+                        phone = _lead_e164(candidato)
+                        break
+                    except InvalidPhoneError:
+                        continue
+            if phone is None:
                 report.skipped_no_phone += 1
-                continue
-            try:
-                phone = _lead_e164(lead.phone_raw)
-            except InvalidPhoneError:
-                report.skipped_bad_phone += 1
                 continue
 
             website_ok = False
