@@ -66,6 +66,10 @@ class Settings(BaseSettings):
     cloud_llm_base_url: str = CLOUD_LLM_BASE_URL_DEFAULT
     cloud_llm_model: str = CLOUD_LLM_MODEL_DEFAULT
 
+    # Quién razona NEXUS: "cloud" (OpenRouter) o "local" (Ollama del host).
+    # "local" es el bypass cuando el tier gratis de OpenRouter se satura.
+    nexus_llm_provider: str = "cloud"
+
     # Agentes obreros (scraping, pentesting, redacción): Ollama local.
     local_llm_base_url: str = LOCAL_LLM_BASE_URL_DEFAULT
     local_llm_model: str = LOCAL_LLM_MODEL_DEFAULT

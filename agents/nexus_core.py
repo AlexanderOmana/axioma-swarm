@@ -36,8 +36,15 @@ class NexusCore:
         self.settings = settings
         self.memory = MemoryStore(Database(settings.database_path))
         self.guard = WhatsAppGuard(self.memory)
-        # Arquitectura híbrida: NEXUS razona en la nube; los obreros usan Ollama.
-        self.llm = LLMClient.cloud(settings)
+        # Arquitectura híbrida: NEXUS razona en nube u Ollama local
+        # según NEXUS_LLM_PROVIDER; los obreros siempre usan Ollama.
+        provider = (settings.nexus_llm_provider or "cloud").strip().lower()
+        self.llm_provider = provider if provider in {"cloud", "local"} else "cloud"
+        self.llm = (
+            LLMClient.local(settings)
+            if self.llm_provider == "local"
+            else LLMClient.cloud(settings)
+        )
         self.local_llm = LLMClient.local(settings)
         self.engine = ReActEngine(self.llm)
         self.identity: OwnerIdentity | None = None
@@ -81,11 +88,11 @@ class NexusCore:
             },
         )
         logger.info(
-            "NEXUS listo | DB=%s | LLM nube=%s (%s) | LLM local=%s | "
+            "NEXUS listo | DB=%s | LLM NEXUS=%s/%s | LLM local=%s | "
             "Telegram=%s | WhatsApp=%s | DRY_RUN=%s",
             self.settings.database_path,
-            "on" if self.llm.enabled else "comandos",
-            self.llm.model,
+            self.llm_provider,
+            self.llm.model if self.llm.enabled else "off",
             self.local_llm.model,
             "on" if self.settings.telegram_ready else "off",
             self.settings.whatsapp_provider,
@@ -108,7 +115,7 @@ class NexusCore:
             f"Prospectos: {prospect_summary}\n"
             f"Opt-in WhatsApp autorizados: {stats['whatsapp_authorized']}\n"
             f"Tareas pendientes: {stats['pending_tasks']} | Mensajes: {stats['messages']}\n"
-            f"LLM NEXUS (nube): "
+            f"LLM NEXUS ({self.llm_provider}): "
             f"{'activo (' + self.llm.model + ')' if self.llm.enabled else 'modo comandos'}\n"
             f"LLM obreros (local): "
             f"{self.local_llm.model if self.local_llm.enabled else 'no configurado'}\n"
