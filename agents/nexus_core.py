@@ -504,10 +504,32 @@ class NexusCore:
                 handler=self._tool_verify_whatsapp,
             ),
             ToolSpec(
+                name="listar_tareas",
+                description=(
+                    "Lista las tareas encoladas en agent_tasks con su estado "
+                    "real (pending/running/done/failed), resultados y errores. "
+                    "Úsala para verificar qué ejecutó ARGO u otro agente."
+                ),
+                input_schema={
+                    "type": "object",
+                    "properties": {
+                        "status": {
+                            "type": "string",
+                            "enum": ["pending", "running", "done", "failed", ""],
+                            "default": "",
+                        },
+                        "limit": {"type": "integer", "default": 20},
+                    },
+                },
+                handler=self._tool_list_tasks,
+            ),
+            ToolSpec(
                 name="crear_tarea",
                 description=(
-                    "Encola una tarea para un agente futuro (argo, lumin, themis, "
-                    "lumiere, hermes). No ejecuta al agente."
+                    "Encola una tarea para un agente (argo, lumin, themis, "
+                    "lumiere, hermes). Para agent=argo el worker automático "
+                    "la ejecuta solo en ~90s; otros agentes quedan pending "
+                    "hasta que se implementen."
                 ),
                 input_schema={
                     "type": "object",
@@ -693,6 +715,32 @@ class NexusCore:
             details={"agent": agent, "task_type": task_type},
         )
         return {"task_id": task_id, "agent": agent, "status": "pending"}
+
+    async def _tool_list_tasks(self, args: dict[str, Any]) -> list[dict[str, Any]]:
+        status = str(args.get("status") or "").strip() or None
+        limit = int(args.get("limit") or 20)
+        tareas = self.memory.list_tasks(status=status, limit=limit)
+        salida = []
+        for t in tareas:
+            result: Any = None
+            try:
+                result = json.loads(t.get("result_json") or "null")
+            except (TypeError, ValueError):
+                result = None
+            salida.append(
+                {
+                    "id": t["id"],
+                    "agent": t["agent"],
+                    "task_type": t.get("task_type"),
+                    "status": t["status"],
+                    "created_at": t.get("created_at"),
+                    "completed_at": t.get("completed_at"),
+                    "error": t.get("error"),
+                    "result": result,
+                    "instructions": (t.get("payload_json") or "")[:200],
+                }
+            )
+        return salida
 
     # ------------------------------------------------------------------
     # Utilidades
