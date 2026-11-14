@@ -1,0 +1,38 @@
+name: axioma-swarm
+
+services:
+  nexus:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: axioma-nexus
+    restart: unless-stopped
+    extra_hosts:
+      # Permite alcanzar Ollama (y otros servicios) del host desde el contenedor.
+      - "host.docker.internal:host-gateway"
+    env_file:
+      - .env
+    environment:
+      TZ: ${TZ:-America/Caracas}
+      DATABASE_PATH: /app/data/axioma.db
+    volumes:
+      - axioma_data:/app/data
+      - axioma_logs:/app/logs
+    init: true
+    stop_grace_period: 20s
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  axioma_data:
+  axioma_logs:

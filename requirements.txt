@@ -1,0 +1,5 @@
+httpx==0.28.1
+pydantic==2.14.3
+pydantic-settings==2.16.2
+python-telegram-bot==22.8
+beautifulsoup4==4.12.3

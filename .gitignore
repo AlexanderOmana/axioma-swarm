@@ -1,0 +1,25 @@
+# Secretos
+.env
+.env.*
+!.env.example
+
+# Entorno Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# Datos y registros locales
+data/*.db
+data/*.db-*
+data/*.sqlite*
+logs/*
+!logs/.gitkeep
+!data/.gitkeep
+
+# Sistema
+.DS_Store
+.idea/
+.vscode/
