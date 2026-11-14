@@ -45,6 +45,16 @@ class NexusCore:
         self.tools = self._build_tools()
         self._argo: ArgoScraper | None = None
 
+    def drain_pending_tasks(self, *, limit: int = 2) -> list[str]:
+        """Ejecuta tareas ARGO pendientes (worker automático).
+
+        Devuelve los resúmenes de las tareas procesadas. Es seguro
+        llamarlo desde un hilo: ARGO es síncrono/bloqueante.
+        """
+        if self._argo is None:
+            self._argo = ArgoScraper(self.memory, llm=self.local_llm)
+        return self._argo.process_pending(limit=limit)
+
     # ------------------------------------------------------------------
     # Arranque
     # ------------------------------------------------------------------

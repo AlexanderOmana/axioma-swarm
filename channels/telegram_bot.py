@@ -66,6 +66,30 @@ class TelegramChannel:
             )
         except Exception:
             logger.exception("No se pudo enviar el saludo de arranque por Telegram")
+        # Worker automático: drena tareas ARGO pendientes cada 90s.
+        app.create_task(self._task_worker(app))
+
+    async def _task_worker(self, app: Application) -> None:
+        """Ejecuta tareas pendientes de agentes y avisa al propietario."""
+        import asyncio
+
+        while True:
+            await asyncio.sleep(90)
+            try:
+                resúmenes = await asyncio.to_thread(
+                    self.nexus.drain_pending_tasks, limit=2
+                )
+            except Exception:
+                logger.exception("Worker de tareas falló")
+                continue
+            for texto in resúmenes:
+                try:
+                    for chunk in self._chunks(texto):
+                        await app.bot.send_message(
+                            chat_id=self.owner_id, text=chunk
+                        )
+                except Exception:
+                    logger.exception("No se pudo notificar tarea completada")
 
     async def _handle_message(
         self, update: Update, context: ContextTypes.DEFAULT_TYPE
