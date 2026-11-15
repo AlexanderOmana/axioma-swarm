@@ -2,10 +2,17 @@
 // Uso: node render.mjs <html-path> <salida.webm> [duracion_seg]
 // El video se graba a 1080x1920 (viewport fijo del HTML).
 
-import { chromium } from 'playwright';
 import { mkdirSync, renameSync, readdirSync, statSync } from 'node:fs';
 import { resolve, dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
+
+// Los browsers viven en ./.browsers del proyecto (la cache global
+// del sistema la borran limpiadores de ~/.cache).
+process.env.PLAYWRIGHT_BROWSERS_PATH =
+  join(dirname(fileURLToPath(import.meta.url)), '.browsers');
+
+const { chromium } = await import('playwright');
 
 const [,, htmlPath, outPath, durArg] = process.argv;
 if (!htmlPath || !outPath) {

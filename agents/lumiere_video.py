@@ -240,6 +240,7 @@ class LumiereVideo:
         scenes = storyboard.get("scenes", [])
         title = storyboard.get("title", "Video")
         scenes_json = json.dumps(scenes, ensure_ascii=False)
+        scenes_attr = scenes_json.replace("'", "&#39;")
         total_s = sum(int(s.get("seconds", 3)) for s in scenes) + 1
         return f"""<!DOCTYPE html>
 <html lang="es">
@@ -277,9 +278,18 @@ class LumiereVideo:
     font-size: 84px; font-weight: 800; line-height: 1.15;
     letter-spacing: -1px; max-width: 900px;
   }}
+  .text span {{
+    display: inline-block; opacity: 0;
+    transform: translateY(30px) scale(.96);
+    animation: wordIn .55s cubic-bezier(.22,1,.36,1) forwards;
+  }}
+  @keyframes wordIn {{
+    to {{ opacity: 1; transform: translateY(0) scale(1); }}
+  }}
   .sub {{
     margin-top: 40px; font-size: 44px; font-weight: 500;
     color: {pal['sub']}; max-width: 800px; line-height: 1.3;
+    opacity: 0; animation: wordIn .6s .5s cubic-bezier(.22,1,.36,1) forwards;
   }}
   .brand {{
     position: absolute; bottom: 90px; left: 0; right: 0;
@@ -289,6 +299,11 @@ class LumiereVideo:
   .accent-bar {{
     width: 140px; height: 10px; border-radius: 5px;
     background: {pal['accent']}; margin-bottom: 60px;
+    animation: barGrow .7s .15s cubic-bezier(.22,1,.36,1) both;
+  }}
+  @keyframes barGrow {{
+    from {{ transform: scaleX(0); }}
+    to {{ transform: scaleX(1); }}
   }}
   .cta .text {{ color: {pal['accent']}; }}
   .cta .accent-bar {{ width: 220px; height: 14px; }}
@@ -299,7 +314,7 @@ class LumiereVideo:
   }}
 </style>
 </head>
-<body data-duration="{total_s}">
+<body data-duration="{total_s}" data-storyboard='{scenes_attr}'>
 <div class="glow"></div>
 <div id="stage"></div>
 <div class="brand">{title}</div>
@@ -312,9 +327,12 @@ function showScene(idx) {{
   const s = SCENES[idx];
   const el = document.createElement('div');
   el.className = 'scene ' + (s.style || 'info');
+  window.__wi = 0;
   el.innerHTML =
     '<div class="accent-bar"></div>' +
-    '<div class="text">' + s.text + '</div>' +
+    '<div class="text">' + s.text.split(' ').map(w =>
+      '<span style="animation-delay:' + (window.__wi += 90) + 'ms">' + w + '</span>'
+    ).join(' ') + '</div>' +
     (s.sub ? '<div class="sub">' + s.sub + '</div>' : '');
   stage.appendChild(el);
   requestAnimationFrame(() => el.classList.add('active'));

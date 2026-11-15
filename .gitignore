@@ -23,3 +23,8 @@ logs/*
 .DS_Store
 .idea/
 .vscode/
+
+# Videos generados y browsers de render
+exports/
+tools/video-render/.browsers/
+tools/video-render/node_modules/
