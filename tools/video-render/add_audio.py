@@ -27,6 +27,20 @@ FFMPEG = str(Path.home() / "bin" / "ffmpeg")
 VOICE = "es-CO-SalomeNeural"  # voz femenina, acento neutro LatAm
 VOICE_FALLBACK = "es-MX-JorgeNeural"
 
+_DURATION_RE = re.compile(r"Duration: (\d+):(\d+):([\d.]+)")
+
+
+def media_duration(path: Path) -> float:
+    """Duración en segundos vía `ffmpeg -i` (no hay ffprobe estático)."""
+    proc = subprocess.run(
+        [FFMPEG, "-i", str(path)], capture_output=True, text=True
+    )
+    m = _DURATION_RE.search(proc.stderr)
+    if not m:
+        return 0.0
+    h, mi, s = int(m.group(1)), int(m.group(2)), float(m.group(3))
+    return h * 3600 + mi * 60 + s
+
 
 def parse_storyboard(html_path: Path) -> list[dict]:
     text = html_path.read_text(encoding="utf-8")
@@ -67,7 +81,8 @@ async def main() -> None:
     tasks = []
     metas = []
     for s in scenes:
-        narration = f"{s.get('text', '')}. {s.get('sub', '')}".strip(" .")
+        # Solo el campo `voice` es narración; text/sub son textos en pantalla.
+        narration = (s.get("voice") or s.get("text", "")).strip()
         if not narration:
             t += int(float(s.get("seconds", 3)) * 1000)
             continue
@@ -77,16 +92,26 @@ async def main() -> None:
         t += int(float(s.get("seconds", 3)) * 1000) + 350  # +transición
 
     results = await asyncio.gather(*tasks)
-    clips = [m for m, ok in zip(metas, results) if ok]
+    clips = []
+    prev_end = 0
+    for (scene_start, mp3, narration), ok in zip(metas, results):
+        if not ok:
+            continue
+        dur_ms = int(media_duration(mp3) * 1000)
+        # Nunca solapar: si el clip anterior se pasa del inicio de escena,
+        # esta narración arranca justo después.
+        start_ms = max(scene_start, prev_end + 150)
+        clips.append((start_ms, mp3))
+        prev_end = start_ms + dur_ms
     if not clips:
         raise SystemExit("Ninguna escena generó audio — se entrega sin voz")
 
     # ffmpeg: delay por escena + amix
     inputs = []
-    for _, mp3, _ in clips:
+    for _, mp3 in clips:
         inputs += ["-i", str(mp3)]
     filters = []
-    for i, (start_ms, _, _) in enumerate(clips):
+    for i, (start_ms, _) in enumerate(clips):
         filters.append(f"[{i}:a]adelay={start_ms}|{start_ms}[a{i}]")
     mix_inputs = "".join(f"[a{i}]" for i in range(len(clips)))
     filters.append(f"{mix_inputs}amix=inputs={len(clips)}:normalize=0[aout]")
