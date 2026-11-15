@@ -143,3 +143,51 @@ def test_hermes_run_task_sin_prospecto_falla(memory: MemoryStore) -> None:
     out = hermes.run_task(task_id)
     assert "No encontré el prospecto" in out
     assert memory.get_task(task_id)["status"] == "failed"
+
+
+# ------------------------------------------------------------------
+# LUMIERE-VIDEO — reels animados (agente "video")
+# ------------------------------------------------------------------
+from agents.lumiere_video import LumiereVideo, _extract_json, _palette_for, _slug
+
+
+def test_video_slug_y_paleta() -> None:
+    assert _slug("Panadería La Crocantina — Reel") == "panaderia-la-crocantina-reel"
+    assert _palette_for("video para panadería artesanal") == __import__(
+        "agents.lumiere_video", fromlist=["PALETTES"]
+    ).PALETTES["bakery"]
+
+
+def test_video_extract_json() -> None:
+    raw = 'bla {"title":"T","scenes":[{"text":"a","seconds":3}]}'
+    data = _extract_json(raw)
+    assert data and data["title"] == "T"
+    assert _extract_json("sin json") is None
+
+
+def test_video_genera_html_pending_review(memory: MemoryStore, tmp_path) -> None:
+    video = LumiereVideo(memory, llm=None, export_dir=tmp_path / "videos")
+    res = video.generate_video(
+        instructions="reel de 15s para taquería El Taco Ardiente en Chacao"
+    )
+    assert (tmp_path / "videos" / f"{_slug(res['title'])}.html").exists()
+    html = (tmp_path / "videos" / f"{_slug(res['title'])}.html").read_text()
+    assert "data-duration" in html and "1080" in html
+    items = memory.list_content(status="pending_review")
+    assert any(i["kind"] == "video_guion" for i in items)
+
+
+def test_video_run_task_end_to_end(memory: MemoryStore, tmp_path) -> None:
+    """Las peticiones de video van por el agente 'lumiere'."""
+    from agents.lumiere_media import LumiereMedia
+
+    media = LumiereMedia(memory, llm=None)
+    media._video = LumiereVideo(memory, llm=None, export_dir=tmp_path / "v")
+    task_id = memory.create_task(
+        agent="lumiere",
+        task_type="manual_request",
+        payload={"instructions": "reel para ferretería del centro"},
+    )
+    out = media.run_task(task_id)
+    assert "LUMIERE-VIDEO generó" in out
+    assert memory.get_task(task_id)["status"] == "done"

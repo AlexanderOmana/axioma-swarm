@@ -69,6 +69,10 @@ class Settings(BaseSettings):
     # Modelo local para los resúmenes de LUMIN (auditoría de webs).
     lumin_llm_model: str = "llama3.1:latest"
 
+    # Directorio donde LUMIERE-VIDEO guarda los HTML animados.
+    # En Docker se monta como bind a ./exports del host.
+    video_export_dir: str = "/app/exports/videos"
+
     # Quién razona NEXUS: "cloud" (OpenRouter) o "local" (Ollama del host).
     # "local" es el bypass cuando el tier gratis de OpenRouter se satura.
     nexus_llm_provider: str = "cloud"

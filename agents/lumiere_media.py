@@ -22,6 +22,9 @@ if TYPE_CHECKING:
     from core.llm import LLMClient
     from core.memory import MemoryStore
 
+from agents.lumiere_video import LumiereVideo
+from config.settings import Settings
+
 logger = logging.getLogger("axioma.lumiere")
 
 SYSTEM_PROMPT = (
@@ -40,9 +43,16 @@ KINDS = ("post", "caption", "pitch", "bio", "guion")
 class LumiereMedia:
     """Genera borradores de contenido pendientes de revisión."""
 
-    def __init__(self, memory: MemoryStore, llm: LLMClient | None = None) -> None:
+    def __init__(
+        self,
+        memory: MemoryStore,
+        llm: LLMClient | None = None,
+        settings: Settings | None = None,
+    ) -> None:
         self.memory = memory
         self.llm = llm
+        self.settings = settings
+        self._video: LumiereVideo | None = None
 
     # ------------------------------------------------------------------
     # Generación
@@ -107,15 +117,31 @@ class LumiereMedia:
             instructions = str(payload.get("instructions") or "").strip()
             if not instructions:
                 raise ValueError("LUMIERE necesita instrucciones de contenido")
-            kind = self._parse_kind(instructions)
-            resultado = self.generate(kind=kind, instructions=instructions)
-            resumen = {"generated": 1, "content": resultado, "needs_review": True}
+            if self._is_video_request(instructions):
+                resultado = self._handle_video(instructions)
+                resumen = {
+                    "generated": 1,
+                    "video": resultado,
+                    "needs_review": True,
+                }
+            else:
+                kind = self._parse_kind(instructions)
+                resultado = self.generate(kind=kind, instructions=instructions)
+                resumen = {"generated": 1, "content": resultado, "needs_review": True}
         except Exception as exc:
             logger.exception("LUMIERE falló en la tarea #%s", task_id)
             self.memory.update_task(task_id, status="failed", error=str(exc)[:400])
             return f"LUMIERE no pudo generar el contenido: {exc}"
 
         self.memory.update_task(task_id, status="done", result=resumen)
+        if "video" in resumen:
+            v = resumen["video"]
+            return (
+                f"LUMIERE-VIDEO generó '{v['title']}' "
+                f"({v['duration_s']}s) → {v['html']}. "
+                "Pendiente de revisión; para renderizar a .webm usa "
+                "tools/video-render en el host."
+            )
         return (
             f"LUMIERE generó un {resultado['kind']} (item #{resultado['content_id']}) "
             f"— pendiente de tu revisión antes de publicar."
@@ -128,6 +154,27 @@ class LumiereMedia:
             if t["agent"] == "lumiere"
         ][:limit]
         return [self.run_task(int(t["id"])) for t in tareas]
+
+    @staticmethod
+    def _is_video_request(instructions: str) -> bool:
+        low = instructions.lower()
+        return any(
+            k in low
+            for k in ("video", "reel", "short", "tiktok", "animad")
+        )
+
+    def _handle_video(self, instructions: str) -> dict[str, Any]:
+        """Delega al pipeline de video (storyboard → HTML animado)."""
+        if self._video is None:
+            export_dir = (
+                self.settings.video_export_dir
+                if self.settings is not None
+                else "/app/exports/videos"
+            )
+            self._video = LumiereVideo(
+                self.memory, llm=self.llm, export_dir=export_dir
+            )
+        return self._video.generate_video(instructions=instructions)
 
     @staticmethod
     def _parse_kind(instructions: str) -> str:

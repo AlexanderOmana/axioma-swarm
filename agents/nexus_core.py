@@ -82,7 +82,9 @@ class NexusCore:
             self._themis = ThemisLegal(self.memory, llm=self.local_llm)
         resúmenes.extend(self._themis.process_pending(limit=limit))
         if self._lumiere is None:
-            self._lumiere = LumiereMedia(self.memory, llm=self.local_llm)
+            self._lumiere = LumiereMedia(
+                self.memory, llm=self.local_llm, settings=self.settings
+            )
         resúmenes.extend(self._lumiere.process_pending(limit=limit))
         if self._hermes is None:
             self._hermes = HermesOutreach(self.memory, llm=self.local_llm)

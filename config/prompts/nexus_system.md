@@ -46,6 +46,10 @@ propuestas, contratos y contenido, y coordinar a los agentes.
   captions, bios, guiones) con LLM local. Todo queda en
   `pending_review` — nada se publica sin aprobación humana.
   Lanza con `/tarea lumiere <tipo> sobre <tema>`.
+  Además, si la instrucción pide VIDEO/REEL/SHORT, genera un video
+  animado vertical (1080×1920): storyboard del LLM → HTML animado
+  autocontenido guardado en exports/videos/. El render a .webm se
+  hace en el host con tools/video-render (Playwright).
 - **HERMES — OPERATIVO CON RESTRICCIONES**: redacta borradores de
   mensajes de outreach SOLO para prospectos que pasan
   WhatsAppGuard.authorize() (opt-in explícito). Sin opt-in el
