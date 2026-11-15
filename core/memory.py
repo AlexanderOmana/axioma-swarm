@@ -302,6 +302,131 @@ class MemoryStore:
             salida.append(data)
         return salida
 
+    # ------------------------------------------------------------------
+    # THEMIS — documentos (propuestas, contratos, NDAs)
+    # ------------------------------------------------------------------
+    def save_document(
+        self,
+        *,
+        doc_type: str,
+        title: str,
+        body_md: str,
+        prospect_id: int | None = None,
+        status: str = "pending_review",
+    ) -> int:
+        with self.database.connection() as connection:
+            cursor = connection.execute(
+                """
+                INSERT INTO documents
+                    (doc_type, title, prospect_id, body_md, status, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (doc_type, title, prospect_id, body_md, status, utc_now()),
+            )
+            return int(cursor.lastrowid)
+
+    def list_documents(self, *, status: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
+        sql = "SELECT d.*, p.business_name FROM documents d LEFT JOIN prospects p ON p.id = d.prospect_id"
+        params: list[Any] = []
+        if status:
+            sql += " WHERE d.status = ?"
+            params.append(status)
+        sql += " ORDER BY d.id DESC LIMIT ?"
+        params.append(max(1, min(limit, 200)))
+        with self.database.connection() as connection:
+            return [dict(r) for r in connection.execute(sql, params).fetchall()]
+
+    def update_document_status(self, doc_id: int, status: str) -> None:
+        with self.database.connection() as connection:
+            connection.execute(
+                "UPDATE documents SET status = ?, reviewed_at = ? WHERE id = ?",
+                (status, utc_now(), doc_id),
+            )
+
+    # ------------------------------------------------------------------
+    # LUMIERE — contenido (posts, captions, pitches)
+    # ------------------------------------------------------------------
+    def save_content(
+        self,
+        *,
+        kind: str,
+        body: str,
+        topic: str | None = None,
+        status: str = "pending_review",
+    ) -> int:
+        with self.database.connection() as connection:
+            cursor = connection.execute(
+                """
+                INSERT INTO content_items (kind, topic, body, status, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (kind, topic, body, status, utc_now()),
+            )
+            return int(cursor.lastrowid)
+
+    def list_content(self, *, status: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
+        sql = "SELECT * FROM content_items"
+        params: list[Any] = []
+        if status:
+            sql += " WHERE status = ?"
+            params.append(status)
+        sql += " ORDER BY id DESC LIMIT ?"
+        params.append(max(1, min(limit, 200)))
+        with self.database.connection() as connection:
+            return [dict(r) for r in connection.execute(sql, params).fetchall()]
+
+    def update_content_status(self, item_id: int, status: str) -> None:
+        with self.database.connection() as connection:
+            connection.execute(
+                "UPDATE content_items SET status = ?, reviewed_at = ? WHERE id = ?",
+                (status, utc_now(), item_id),
+            )
+
+    # ------------------------------------------------------------------
+    # HERMES — borradores de outreach (nunca envío automático)
+    # ------------------------------------------------------------------
+    def save_outreach_draft(
+        self,
+        *,
+        prospect_id: int,
+        body: str,
+        channel: str = "whatsapp",
+        guard_decision: str = "denied:unknown",
+        status: str = "pending_approval",
+    ) -> int:
+        with self.database.connection() as connection:
+            cursor = connection.execute(
+                """
+                INSERT INTO outreach_drafts
+                    (prospect_id, channel, body, guard_decision, status, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (prospect_id, channel, body, guard_decision, status, utc_now()),
+            )
+            return int(cursor.lastrowid)
+
+    def list_outreach_drafts(self, *, status: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
+        sql = """
+            SELECT o.*, p.business_name, p.phone_e164
+            FROM outreach_drafts o
+            JOIN prospects p ON p.id = o.prospect_id
+        """
+        params: list[Any] = []
+        if status:
+            sql += " WHERE o.status = ?"
+            params.append(status)
+        sql += " ORDER BY o.id DESC LIMIT ?"
+        params.append(max(1, min(limit, 200)))
+        with self.database.connection() as connection:
+            return [dict(r) for r in connection.execute(sql, params).fetchall()]
+
+    def update_outreach_status(self, draft_id: int, status: str) -> None:
+        with self.database.connection() as connection:
+            connection.execute(
+                "UPDATE outreach_drafts SET status = ?, reviewed_at = ? WHERE id = ?",
+                (status, utc_now(), draft_id),
+            )
+
     def find_prospect(self, phone: str) -> Prospect | None:
         try:
             phone_e164 = normalize_phone(phone)

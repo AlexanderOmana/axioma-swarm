@@ -64,13 +64,13 @@ def test_queue_task(tmp_path: Path) -> None:
     assert tasks[0]["agent"] == "lumin"
 
 
-def test_tarea_argo_se_ejecuta_en_linea(tmp_path: Path) -> None:
-    """ARGO ya está implementado: /tarea argo corre al momento."""
+def test_tarea_argo_se_encola_y_el_worker_la_ejecuta(tmp_path: Path) -> None:
+    """Todos los agentes se encolan; el worker los drena (~90s)."""
     nexus = build_nexus(tmp_path)
 
     class FakeArgo:
-        def run_task(self, task_id: int) -> str:
-            return f"ARGO resumen de la tarea #{task_id}"
+        def process_pending(self, *, limit: int = 3) -> list[str]:
+            return ["ARGO resumen del worker"]
 
     nexus._argo = FakeArgo()
     answer = asyncio.run(
@@ -78,7 +78,8 @@ def test_tarea_argo_se_ejecuta_en_linea(tmp_path: Path) -> None:
             "/tarea argo dentistas en caracas", channel="cli"
         )
     )
-    assert "ARGO resumen" in answer
+    assert "Tarea #" in answer
+    assert "worker" in answer.lower()
     tasks = nexus.memory.list_tasks()
     assert tasks[0]["agent"] == "argo"
 

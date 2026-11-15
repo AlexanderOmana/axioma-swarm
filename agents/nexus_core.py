@@ -13,7 +13,10 @@ from collections.abc import Sequence
 from typing import Any
 
 from agents.argo_scraper import ArgoScraper
+from agents.hermes_outreach import HermesOutreach
+from agents.lumiere_media import LumiereMedia
 from agents.lumin_auditor import LuminAuditor
+from agents.themis_legal import ThemisLegal
 from config.settings import BASE_DIR, Settings
 from core.database import Database
 from core.identity import owner_identity_from_settings
@@ -53,9 +56,12 @@ class NexusCore:
         self.tools = self._build_tools()
         self._argo: ArgoScraper | None = None
         self._lumin: LuminAuditor | None = None
+        self._themis: ThemisLegal | None = None
+        self._lumiere: LumiereMedia | None = None
+        self._hermes: HermesOutreach | None = None
 
     def drain_pending_tasks(self, *, limit: int = 2) -> list[str]:
-        """Ejecuta tareas pendientes de ARGO y LUMIN (worker automático).
+        """Ejecuta tareas pendientes de todos los agentes (worker).
 
         Devuelve los resúmenes de las tareas procesadas. Es seguro
         llamarlo desde un hilo: los agentes son síncronos/bloqueantes.
@@ -72,6 +78,15 @@ class NexusCore:
                 ),
             )
         resúmenes.extend(self._lumin.process_pending(limit=limit))
+        if self._themis is None:
+            self._themis = ThemisLegal(self.memory, llm=self.local_llm)
+        resúmenes.extend(self._themis.process_pending(limit=limit))
+        if self._lumiere is None:
+            self._lumiere = LumiereMedia(self.memory, llm=self.local_llm)
+        resúmenes.extend(self._lumiere.process_pending(limit=limit))
+        if self._hermes is None:
+            self._hermes = HermesOutreach(self.memory, llm=self.local_llm)
+        resúmenes.extend(self._hermes.process_pending(limit=limit))
         return resúmenes
 
     # ------------------------------------------------------------------
@@ -378,15 +393,10 @@ class NexusCore:
             task_type="manual_request",
             payload={"instructions": instructions, "requested_by": "owner"},
         )
-        if agent == "argo":
-            # ARGO ya está implementado: la tarea corre en el momento y el
-            # resultado vuelve por el mismo canal.
-            if self._argo is None:
-                self._argo = ArgoScraper(self.memory, llm=self.local_llm)
-            return await asyncio.to_thread(self._argo.run_task, task_id)
         return (
             f"Tarea #{task_id} encolada para {agent.upper()}. "
-            "Quedará pendiente hasta que ese agente se implemente."
+            "El worker automático la ejecuta en ~90s y te llega el "
+            "resumen por aquí."
         )
 
     @staticmethod

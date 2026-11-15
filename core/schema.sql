@@ -180,3 +180,49 @@ FROM prospects
 WHERE status = 'prospect'
   AND whatsapp_opt_in = 1
   AND do_not_contact = 0;
+
+-- Documentos de THEMIS: propuestas, contratos y NDAs generados.
+-- NUNCA se envían solos: todo documento nace en pending_review y
+-- requiere aprobación humana explícita antes de cualquier salida.
+CREATE TABLE IF NOT EXISTS documents (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    doc_type TEXT NOT NULL,              -- propuesta|contrato|nda|cotizacion|otro
+    title TEXT NOT NULL,
+    prospect_id INTEGER REFERENCES prospects(id),
+    body_md TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending_review', -- pending_review|approved|rejected|sent
+    created_at TEXT NOT NULL,
+    reviewed_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_documents_status ON documents (status, created_at DESC);
+
+-- Contenido de LUMIERE: borradores de posts, captions, pitches.
+-- Todo nace en pending_review — nada se publica sin aprobación.
+CREATE TABLE IF NOT EXISTS content_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,                  -- post|caption|pitch|bio|guion
+    topic TEXT,
+    body TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending_review', -- pending_review|approved|rejected|published
+    created_at TEXT NOT NULL,
+    reviewed_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_content_status ON content_items (status, created_at DESC);
+
+-- Borradores de outreach de HERMES. HERMES jamás envía: solo redacta
+-- mensajes para prospectos que pasan WhatsAppGuard.authorize().
+-- El humano aprueba y envía manualmente (por ahora).
+CREATE TABLE IF NOT EXISTS outreach_drafts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    prospect_id INTEGER NOT NULL REFERENCES prospects(id),
+    channel TEXT NOT NULL DEFAULT 'whatsapp', -- whatsapp|instagram|email
+    body TEXT NOT NULL,
+    guard_decision TEXT NOT NULL,        -- allowed|denied:<reason>
+    status TEXT NOT NULL DEFAULT 'pending_approval', -- pending_approval|approved|rejected|sent
+    created_at TEXT NOT NULL,
+    reviewed_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_outreach_status ON outreach_drafts (status, created_at DESC);
