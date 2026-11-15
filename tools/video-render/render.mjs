@@ -49,3 +49,20 @@ if (!files.length) {
 const webm = join(tmpDir, files[0]);
 renameSync(webm, outAbs);
 console.log(`OK ${outAbs} (${(statSync(outAbs).size / 1024).toFixed(0)} KB, ~${duration}s)`);
+
+// Convertir a MP4 si hay ffmpeg estático en ~/bin (mejor compatibilidad)
+import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+const ffmpeg = join(homedir(), 'bin', 'ffmpeg');
+if (existsSync(ffmpeg)) {
+  const mp4 = outAbs.replace(/\.webm$/i, '.mp4');
+  try {
+    execFileSync(ffmpeg, ['-y', '-i', outAbs, '-c:v', 'libx264',
+      '-pix_fmt', 'yuv420p', '-movflags', '+faststart', mp4],
+      { stdio: 'pipe' });
+    console.log(`MP4 ${mp4} (${(statSync(mp4).size / 1024).toFixed(0)} KB)`);
+  } catch (e) {
+    console.error('Conversión MP4 falló (webm sigue válido):', e.message);
+  }
+}
